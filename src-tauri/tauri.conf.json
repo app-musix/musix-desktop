@@ -9,7 +9,7 @@
       {
         "label": "main",
         "title": "MUSIX",
-        "url": "http://TROCAR-PELO-ENDERECO-DO-SERVIDOR:1972",
+        "url": "http://192.168.15.110:1972",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
