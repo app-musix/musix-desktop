@@ -86,6 +86,15 @@ fn can_self_update() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
+// Guarda a ultima versao que o app tentou instalar sozinho. Se a mesma versao aparecer de novo
+// numa checagem automatica, nao pergunta outra vez (evita o instalador reabrir em loop caso a
+// instalacao nao troque o app). A checagem manual da bandeja ignora isto.
+fn attempt_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("update-attempt.txt"))
+}
+
 // manual = true: veio do clique na bandeja, entao responde tambem "ja esta atualizado" e erros.
 async fn check_update(app: tauri::AppHandle, manual: bool) {
     let result = match app.updater() {
@@ -94,12 +103,23 @@ async fn check_update(app: tauri::AppHandle, manual: bool) {
     };
     match result {
         Ok(Some(update)) => {
+            let attempt = attempt_file(&app);
+            if !manual {
+                if let Some(f) = &attempt {
+                    if std::fs::read_to_string(f).map(|v| v.trim() == update.version).unwrap_or(false) {
+                        return;
+                    }
+                }
+            }
             let msg = format!(
                 "Nova versão do MUSIX disponível: {} (você tem {}).",
                 update.version, update.current_version
             );
             if can_self_update() {
                 if ask(&app, format!("{msg}\n\nAtualizar agora? O app reinicia sozinho."), "Atualizar", "Depois").await {
+                    if let Some(f) = &attempt {
+                        let _ = std::fs::write(f, &update.version);
+                    }
                     match update.download_and_install(|_, _| {}, || {}).await {
                         Ok(()) => app.restart(),
                         Err(e) => info(&app, format!("Não consegui atualizar: {e}")).await,
