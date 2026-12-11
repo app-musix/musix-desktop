@@ -1,7 +1,8 @@
+use std::path::PathBuf;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WebviewWindowBuilder, WindowEvent,
+    Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
@@ -14,6 +15,40 @@ const SETUP_URL: &str = if cfg!(windows) {
 } else {
     "tauri://localhost/index.html?editar"
 };
+
+// O endereco do servidor fica num arquivo proprio, fora das pastas que o desinstalador apaga
+// (%APPDATA%\\app.musix.desktop e %LOCALAPPDATA%\\app.musix.desktop, onde mora o localStorage do WebView).
+// Assim ele sobrevive a atualizacoes e reinstalacoes. Nunca vai para o codigo nem para o instalador.
+fn server_file() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    Some(base?.join("musix-config").join("server.txt"))
+}
+
+fn saved_server() -> Option<String> {
+    let text = std::fs::read_to_string(server_file()?).ok()?;
+    let url = text.trim().to_string();
+    (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
+}
+
+#[tauri::command]
+fn get_server() -> Option<String> {
+    saved_server()
+}
+
+#[tauri::command]
+fn save_server(url: String) -> Result<(), String> {
+    let path = server_file().ok_or("sem pasta de configuracao")?;
+    std::fs::create_dir_all(path.parent().ok_or("caminho invalido")?).map_err(|e| e.to_string())?;
+    std::fs::write(path, url.trim()).map_err(|e| e.to_string())
+}
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -89,6 +124,7 @@ async fn check_update(app: tauri::AppHandle, manual: bool) {
 
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![get_server, save_server])
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -96,7 +132,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Janela sem barra nativa: a abinha (titlebar.js) entra em toda página, inclusive a do servidor.
-            let cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
+            let mut cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
+            // Com o endereco ja salvo em arquivo, abre direto no servidor (sem passar pela pagina local).
+            if let Some(url) = saved_server().and_then(|u| u.parse().ok()) {
+                cfg.url = WebviewUrl::External(url);
+            }
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?
                 .initialization_script(include_str!("../titlebar.js"))
                 .build()?;

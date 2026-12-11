@@ -18,18 +18,28 @@ button{cursor:pointer}p{margin:0;color:#aaa}
   const KEY = 'musix.server'
   const form = document.getElementById('form')
   const input = document.getElementById('url')
-  const saved = localStorage.getItem(KEY)
-  if (saved && !location.search.includes('editar')) {
-    location.replace(saved)
-  } else {
-    input.value = saved || ''
-    form.hidden = false
-    input.focus()
+  // O arquivo (via app) e a fonte principal: sobrevive a atualizacoes. O localStorage e so a copia antiga.
+  const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
+  const store = async url => {
+    localStorage.setItem(KEY, url)
+    if (invoke) await invoke('save_server', { url }).catch(() => {})
   }
-  form.addEventListener('submit', event => {
+  ;(async () => {
+    const fromFile = invoke ? await invoke('get_server').catch(() => null) : null
+    const saved = fromFile || localStorage.getItem(KEY)
+    if (saved && !fromFile) await store(saved) // migra o endereco antigo para o arquivo
+    if (saved && !location.search.includes('editar')) {
+      location.replace(saved)
+    } else {
+      input.value = saved || ''
+      form.hidden = false
+      input.focus()
+    }
+  })()
+  form.addEventListener('submit', async event => {
     event.preventDefault()
     const url = input.value.trim()
-    localStorage.setItem(KEY, url)
+    await store(url)
     location.replace(url)
   })
 </script>
