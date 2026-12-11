@@ -1,4 +1,36 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>MUSIX</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:16px system-ui}button{margin-top:12px;padding:8px 16px}</style></head>
-<body><div style="text-align:center"><p>Não consegui abrir o servidor do MUSIX.</p><button onclick="location.href=window.__MUSIX_URL__||'/'">Tentar de novo</button></div></body></html>
+<style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:16px system-ui}
+form{display:grid;gap:12px;width:min(420px,90vw)}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #444;background:#1c1c1c;color:#eee}
+button{cursor:pointer}p{margin:0;color:#aaa}
+</style></head>
+<body>
+<form id="form" hidden>
+  <label for="url">Endereço do servidor MUSIX</label>
+  <input id="url" type="url" required pattern="https?://.+" placeholder="http://endereco-do-servidor:porta">
+  <p>Fica salvo só neste computador. Para trocar depois: ícone na bandeja, "Trocar endereço".</p>
+  <button>Salvar e abrir</button>
+</form>
+<script>
+  // O endereço não vai no código nem no instalador: é digitado uma vez e fica no aparelho.
+  const KEY = 'musix.server'
+  const form = document.getElementById('form')
+  const input = document.getElementById('url')
+  const saved = localStorage.getItem(KEY)
+  if (saved && !location.search.includes('editar')) {
+    location.replace(saved)
+  } else {
+    input.value = saved || ''
+    form.hidden = false
+    input.focus()
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const url = input.value.trim()
+    localStorage.setItem(KEY, url)
+    location.replace(url)
+  })
+</script>
+</body></html>
