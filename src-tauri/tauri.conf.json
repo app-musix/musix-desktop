@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MUSIX",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "identifier": "app.musix.desktop",
   "build": {
     "frontendDist": "../ui"
