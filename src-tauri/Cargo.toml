@@ -1,6 +1,6 @@
 [package]
 name = "musix-desktop"
-version = "0.3.0"
+version = "0.3.1"
 description = "MUSIX desktop"
 edition = "2021"
 
