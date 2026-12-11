@@ -33,7 +33,7 @@ jobs:
           args: --config src-tauri/tauri.updater.conf.json
           tagName: v__VERSION__
           releaseName: MUSIX __VERSION__
-          releaseBody: Instaladores do MUSIX (Windows .exe, Linux .deb e .AppImage). O app instalado avisa e atualiza sozinho (Linux .deb: baixe o pacote novo).
+          releaseBody: "Instaladores do MUSIX (Windows .exe, Linux .deb e .AppImage). O app instalado avisa e atualiza sozinho. No .deb, baixe o pacote novo."
           releaseDraft: false
           prerelease: false
 
@@ -64,6 +64,6 @@ jobs:
           args: --bundles deb,appimage --config src-tauri/tauri.updater.conf.json
           tagName: v__VERSION__
           releaseName: MUSIX __VERSION__
-          releaseBody: Instaladores do MUSIX (Windows .exe, Linux .deb e .AppImage). O app instalado avisa e atualiza sozinho (Linux .deb: baixe o pacote novo).
+          releaseBody: "Instaladores do MUSIX (Windows .exe, Linux .deb e .AppImage). O app instalado avisa e atualiza sozinho. No .deb, baixe o pacote novo."
           releaseDraft: false
           prerelease: false
