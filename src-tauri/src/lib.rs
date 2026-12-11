@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -15,32 +16,38 @@ const SETUP_URL: &str = if cfg!(windows) {
     "tauri://localhost/index.html?editar"
 };
 
-// O endereco do servidor fica num arquivo na pasta de dados do app (nao no armazenamento do
-// webview), entao sobrevive a atualizacao, reinstalacao e limpeza do webview.
-fn server_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("server.txt"))
+// O endereco do servidor fica num arquivo proprio, fora das pastas que o desinstalador apaga
+// (%APPDATA%\\app.musix.desktop e %LOCALAPPDATA%\\app.musix.desktop, onde mora o localStorage do WebView).
+// Assim ele sobrevive a atualizacoes e reinstalacoes. Nunca vai para o codigo nem para o instalador.
+fn server_file() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    Some(base?.join("musix-config").join("server.txt"))
 }
 
-fn read_server(app: &tauri::AppHandle) -> Option<String> {
-    let v = std::fs::read_to_string(server_file(app)?).ok()?;
-    let v = v.trim().to_string();
-    (v.starts_with("http://") || v.starts_with("https://")).then_some(v)
+fn saved_server() -> Option<String> {
+    let text = std::fs::read_to_string(server_file()?).ok()?;
+    let url = text.trim().to_string();
+    (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
 }
 
 #[tauri::command]
-fn get_server(app: tauri::AppHandle) -> Option<String> {
-    read_server(&app)
+fn get_server() -> Option<String> {
+    saved_server()
 }
 
 #[tauri::command]
-fn save_server(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    let url = url.trim();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("endereco invalido".into());
-    }
-    std::fs::write(server_file(&app).ok_or("sem pasta de dados")?, url).map_err(|e| e.to_string())
+fn save_server(url: String) -> Result<(), String> {
+    let path = server_file().ok_or("sem pasta de configuracao")?;
+    std::fs::create_dir_all(path.parent().ok_or("caminho invalido")?).map_err(|e| e.to_string())?;
+    std::fs::write(path, url.trim()).map_err(|e| e.to_string())
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -82,7 +89,7 @@ fn can_self_update() -> bool {
 // Guarda a ultima versao que o app tentou instalar sozinho. Se a mesma versao aparecer de novo
 // numa checagem automatica, nao pergunta outra vez (evita o instalador reabrir em loop caso a
 // instalacao nao troque o app). A checagem manual da bandeja ignora isto.
-fn attempt_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+fn attempt_file(app: &tauri::AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("update-attempt.txt"))
@@ -146,8 +153,8 @@ pub fn run() {
         .setup(|app| {
             // Janela sem barra nativa: a abinha (titlebar.js) entra em toda página, inclusive a do servidor.
             let mut cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
-            // Com endereco salvo, a janela ja abre direto no servidor (sem passar pela tela de endereco).
-            if let Some(Ok(url)) = read_server(app.handle()).map(|u| u.parse()) {
+            // Com o endereco ja salvo em arquivo, abre direto no servidor (sem passar pela pagina local).
+            if let Some(url) = saved_server().and_then(|u| u.parse().ok()) {
                 cfg.url = WebviewUrl::External(url);
             }
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?

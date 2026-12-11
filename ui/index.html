@@ -14,37 +14,33 @@ button{cursor:pointer}p{margin:0;color:#aaa}
   <button>Salvar e abrir</button>
 </form>
 <script>
-  // O endereço não vai no código nem no instalador: é digitado uma vez e fica num arquivo no aparelho
-  // (pasta de dados do app, gravada pelo próprio app), então sobrevive a atualizar e reinstalar.
+  // O endereço não vai no código nem no instalador: é digitado uma vez e fica no aparelho.
   const KEY = 'musix.server'
-  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args)
   const form = document.getElementById('form')
   const input = document.getElementById('url')
-  const editing = location.search.includes('editar')
-  async function start() {
-    let saved = null
-    try { saved = await invoke('get_server') } catch (e) {}
-    if (!saved) {
-      // Migra o endereço guardado por versões antigas (armazenamento do webview), se ainda existir.
-      const old = localStorage.getItem(KEY)
-      if (old) {
-        try { await invoke('save_server', { url: old }); saved = old } catch (e) {}
-      }
-    }
-    if (saved && !editing) {
+  // O arquivo (via app) e a fonte principal: sobrevive a atualizacoes. O localStorage e so a copia antiga.
+  const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
+  const store = async url => {
+    localStorage.setItem(KEY, url)
+    if (invoke) await invoke('save_server', { url }).catch(() => {})
+  }
+  ;(async () => {
+    const fromFile = invoke ? await invoke('get_server').catch(() => null) : null
+    const saved = fromFile || localStorage.getItem(KEY)
+    if (saved && !fromFile) await store(saved) // migra o endereco antigo para o arquivo
+    if (saved && !location.search.includes('editar')) {
       location.replace(saved)
     } else {
       input.value = saved || ''
       form.hidden = false
       input.focus()
     }
-  }
+  })()
   form.addEventListener('submit', async event => {
     event.preventDefault()
     const url = input.value.trim()
-    await invoke('save_server', { url })
+    await store(url)
     location.replace(url)
   })
-  start()
 </script>
 </body></html>

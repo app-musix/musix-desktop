@@ -1,6 +1,6 @@
 # MUSIX Desktop
 
-Casca Tauri 2 que abre o servidor MUSIX. O endereço é digitado na primeira abertura e fica só no aparelho: **nunca colocar endereço de servidor no código** (repo público). Plano e decisões: cérebro, `projetos/musix-app-desktop.md`.
+Casca Tauri 2 que abre o servidor MUSIX. O endereço é digitado na primeira abertura e fica só no aparelho (arquivo `musix-config/server.txt` na pasta de configuração do usuário, fora do que o desinstalador apaga): **nunca colocar endereço de servidor no código** (repo público). Plano e decisões: cérebro, `projetos/musix-app-desktop.md`.
 
 ## Mapa rápido
 - Preciso de... → Comece por
