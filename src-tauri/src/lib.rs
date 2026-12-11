@@ -3,6 +3,11 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
+
+const RELEASES_URL: &str = "https://github.com/app-musix/musix-desktop/releases/latest";
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -12,14 +17,82 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+async fn ask(app: &tauri::AppHandle, msg: String, ok: &str, cancel: &str) -> bool {
+    let app = app.clone();
+    let (ok, cancel) = (ok.to_string(), cancel.to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .message(msg)
+            .title("MUSIX")
+            .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
+            .blocking_show()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn info(app: &tauri::AppHandle, msg: String) {
+    let app = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().message(msg).title("MUSIX").blocking_show()
+    })
+    .await;
+}
+
+// No Linux, o updater so atualiza AppImage. Quem instalou o .deb (ou outro formato)
+// recebe o aviso e abre a pagina do Release para baixar o pacote novo.
+fn can_self_update() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
+}
+
+// manual = true: veio do clique na bandeja, entao responde tambem "ja esta atualizado" e erros.
+async fn check_update(app: tauri::AppHandle, manual: bool) {
+    let result = match app.updater() {
+        Ok(u) => u.check().await,
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(Some(update)) => {
+            let msg = format!(
+                "Nova versão do MUSIX disponível: {} (você tem {}).",
+                update.version, update.current_version
+            );
+            if can_self_update() {
+                if ask(&app, format!("{msg}\n\nAtualizar agora? O app reinicia sozinho."), "Atualizar", "Depois").await {
+                    match update.download_and_install(|_, _| {}, || {}).await {
+                        Ok(()) => app.restart(),
+                        Err(e) => info(&app, format!("Não consegui atualizar: {e}")).await,
+                    }
+                }
+            } else if ask(&app, format!("{msg}\n\nBaixar a versão nova?"), "Abrir download", "Depois").await {
+                let _ = app.opener().open_url(RELEASES_URL, None::<&str>);
+            }
+        }
+        Ok(None) => {
+            if manual {
+                info(&app, "O MUSIX já está na versão mais recente.".into()).await;
+            }
+        }
+        Err(e) => {
+            if manual {
+                info(&app, format!("Não consegui verificar atualização: {e}")).await;
+            }
+        }
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Abrir MUSIX", true, None::<&str>)?;
+            let update = MenuItem::with_id(app, "update", "Verificar atualização", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &update, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("MUSIX")
@@ -27,6 +100,10 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "update" => {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(check_update(handle, true));
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -41,6 +118,8 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            // Checa ao abrir (silencioso se estiver em dia ou sem rede).
+            tauri::async_runtime::spawn(check_update(app.handle().clone(), false));
             Ok(())
         })
         .on_window_event(|window, event| {
