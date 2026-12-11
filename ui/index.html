@@ -14,23 +14,37 @@ button{cursor:pointer}p{margin:0;color:#aaa}
   <button>Salvar e abrir</button>
 </form>
 <script>
-  // O endereço não vai no código nem no instalador: é digitado uma vez e fica no aparelho.
+  // O endereço não vai no código nem no instalador: é digitado uma vez e fica num arquivo no aparelho
+  // (pasta de dados do app, gravada pelo próprio app), então sobrevive a atualizar e reinstalar.
   const KEY = 'musix.server'
+  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args)
   const form = document.getElementById('form')
   const input = document.getElementById('url')
-  const saved = localStorage.getItem(KEY)
-  if (saved && !location.search.includes('editar')) {
-    location.replace(saved)
-  } else {
-    input.value = saved || ''
-    form.hidden = false
-    input.focus()
+  const editing = location.search.includes('editar')
+  async function start() {
+    let saved = null
+    try { saved = await invoke('get_server') } catch (e) {}
+    if (!saved) {
+      // Migra o endereço guardado por versões antigas (armazenamento do webview), se ainda existir.
+      const old = localStorage.getItem(KEY)
+      if (old) {
+        try { await invoke('save_server', { url: old }); saved = old } catch (e) {}
+      }
+    }
+    if (saved && !editing) {
+      location.replace(saved)
+    } else {
+      input.value = saved || ''
+      form.hidden = false
+      input.focus()
+    }
   }
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault()
     const url = input.value.trim()
-    localStorage.setItem(KEY, url)
+    await invoke('save_server', { url })
     location.replace(url)
   })
+  start()
 </script>
 </body></html>

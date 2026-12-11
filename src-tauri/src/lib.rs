@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WebviewWindowBuilder, WindowEvent,
+    Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
@@ -14,6 +14,34 @@ const SETUP_URL: &str = if cfg!(windows) {
 } else {
     "tauri://localhost/index.html?editar"
 };
+
+// O endereco do servidor fica num arquivo na pasta de dados do app (nao no armazenamento do
+// webview), entao sobrevive a atualizacao, reinstalacao e limpeza do webview.
+fn server_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("server.txt"))
+}
+
+fn read_server(app: &tauri::AppHandle) -> Option<String> {
+    let v = std::fs::read_to_string(server_file(app)?).ok()?;
+    let v = v.trim().to_string();
+    (v.starts_with("http://") || v.starts_with("https://")).then_some(v)
+}
+
+#[tauri::command]
+fn get_server(app: tauri::AppHandle) -> Option<String> {
+    read_server(&app)
+}
+
+#[tauri::command]
+fn save_server(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("endereco invalido".into());
+    }
+    std::fs::write(server_file(&app).ok_or("sem pasta de dados")?, url).map_err(|e| e.to_string())
+}
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -109,6 +137,7 @@ async fn check_update(app: tauri::AppHandle, manual: bool) {
 
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![get_server, save_server])
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -116,7 +145,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Janela sem barra nativa: a abinha (titlebar.js) entra em toda página, inclusive a do servidor.
-            let cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
+            let mut cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
+            // Com endereco salvo, a janela ja abre direto no servidor (sem passar pela tela de endereco).
+            if let Some(Ok(url)) = read_server(app.handle()).map(|u| u.parse()) {
+                cfg.url = WebviewUrl::External(url);
+            }
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?
                 .initialization_script(include_str!("../titlebar.js"))
                 .build()?;
