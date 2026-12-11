@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "titlebar-remote",
+  "description": "Só os botões da abinha (minimizar, maximizar, fechar, arrastar) na página do servidor MUSIX, cujo endereço é digitado pelo usuário.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://*/*",
+      "https://*/*"
+    ]
+  },
+  "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized"
+  ]
+}
