@@ -1,10 +1,10 @@
 # MUSIX Desktop
 
-Casca Tauri 2 (Windows) que abre direto a URL fixa do servidor MUSIX. Sem tela de endereço. Plano e decisões: cérebro, `projetos/musix-app-desktop.md`.
+Casca Tauri 2 que abre o servidor MUSIX. O endereço é digitado na primeira abertura e fica só no aparelho: **nunca colocar endereço de servidor no código** (repo público). Plano e decisões: cérebro, `projetos/musix-app-desktop.md`.
 
 ## Mapa rápido
 - Preciso de... → Comece por
-- Mudar o endereço do servidor → `src-tauri/tauri.conf.json` (`app.windows[0].url`)
+- Tela do endereço do servidor → `ui/index.html`
 - Bandeja, fechar esconde, instância única → `src-tauri/src/lib.rs`
 - Build do instalador → `.github/workflows/build.yml`
 

@@ -1,5 +1,5 @@
 # musix-desktop
-MUSIX para Windows (Tauri 2). Abre direto o servidor MUSIX; fechar a janela esconde na bandeja.
+MUSIX para Windows (Tauri 2). Na primeira abertura pede o endereço do servidor (fica só no aparelho; troca pela bandeja); fechar a janela esconde na bandeja.
 
 ## Linux (Zorin OS, Ubuntu/Debian)
 O workflow `build` também gera `.deb` e `.AppImage` (Ubuntu 22.04) no Release. Instalar: `sudo apt install ./MUSIX_<versao>_amd64.deb`.

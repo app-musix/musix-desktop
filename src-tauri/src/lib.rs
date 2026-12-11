@@ -8,6 +8,12 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
 const RELEASES_URL: &str = "https://github.com/app-musix/musix-desktop/releases/latest";
+// Pagina local onde o endereco do servidor e digitado (ui/index.html).
+const SETUP_URL: &str = if cfg!(windows) {
+    "http://tauri.localhost/index.html?editar"
+} else {
+    "tauri://localhost/index.html?editar"
+};
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -90,9 +96,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Abrir MUSIX", true, None::<&str>)?;
+            let server = MenuItem::with_id(app, "server", "Trocar endereço", true, None::<&str>)?;
             let update = MenuItem::with_id(app, "update", "Verificar atualização", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &update, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &server, &update, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("MUSIX")
@@ -100,6 +107,12 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "server" => {
+                        if let (Some(w), Ok(url)) = (app.get_webview_window("main"), SETUP_URL.parse()) {
+                            let _ = w.navigate(url);
+                        }
+                        show_main(app);
+                    }
                     "update" => {
                         let handle = app.clone();
                         tauri::async_runtime::spawn(check_update(handle, true));
