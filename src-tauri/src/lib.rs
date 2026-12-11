@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WindowEvent,
+    Manager, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
@@ -95,6 +95,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // Janela sem barra nativa: a abinha (titlebar.js) entra em toda página, inclusive a do servidor.
+            let cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
+            WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .initialization_script(include_str!("../titlebar.js"))
+                .build()?;
             let open = MenuItem::with_id(app, "open", "Abrir MUSIX", true, None::<&str>)?;
             let server = MenuItem::with_id(app, "server", "Trocar endereço", true, None::<&str>)?;
             let update = MenuItem::with_id(app, "update", "Verificar atualização", true, None::<&str>)?;
