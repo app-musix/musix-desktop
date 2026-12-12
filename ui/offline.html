@@ -5,7 +5,7 @@
   Ponte com a casca:
   - Desktop (Tauri): a própria página testa o servidor (comando probe_server) e abre quando ele responde.
   - Android/iOS: a casca testa e esconde a tela; os botões chamam musix://retry e musix://settings.
-  - A casca pode trocar o texto com window.musixOffline.setStatus('...').
+  - A casca pode trocar os textos com window.musixOffline.setTitle('...') e setStatus('...').
   Mini-jogo "Eco": toque quando a onda que sai do microfone passar pelo anel.
 -->
 <html lang="pt-BR">
@@ -84,7 +84,7 @@
     <div id="feedback"></div>
   </div>
   <section id="panel">
-    <h1>O servidor do MUSIX não respondeu</h1>
+    <h1 id="title">O servidor do MUSIX não respondeu</h1>
     <p id="status"><i></i><span id="statusText">Tentando de novo sozinho…</span></p>
     <p id="hint">Enquanto isso: toque quando a onda passar pelo anel.</p>
     <div class="buttons">
@@ -101,7 +101,7 @@
 
   // ---------- Ponte com a casca ----------
   const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
-  let host
+  let host, titleTimer = 0
   if (invoke) {
     // Desktop: a página testa o servidor sozinha, com intervalos crescentes (1, 2, 4, 8, depois 15 s).
     const delays = [1, 2, 4, 8]
@@ -125,11 +125,16 @@
     check()
   } else {
     // Android e iOS: a casca testa e esconde esta tela quando o servidor volta.
+    // A tela já aparece no primeiro teste: só diz "não respondeu" se ainda estiver aqui depois de alguns segundos.
+    const title = $('title'), failed = title.textContent
+    title.textContent = 'Procurando o servidor do MUSIX…'
+    titleTimer = setTimeout(() => { title.textContent = failed }, 4000)
     host = { retry: () => { location.href = 'musix://retry' }, settings: () => { location.href = 'musix://settings' } }
   }
   $('retry').addEventListener('click', () => { setStatus('Procurando o servidor…'); host.retry() })
   $('settings').addEventListener('click', () => host.settings())
-  window.musixOffline = { setStatus }
+  // setTitle/setStatus: a casca pode trocar os textos (ex.: iOS sem endereço configurado).
+  window.musixOffline = { setStatus, setTitle: text => { clearTimeout(titleTimer); $('title').textContent = text } }
 
   // ---------- Mini-jogo "Eco" ----------
   const canvas = $('game'), ctx = canvas.getContext('2d')
