@@ -29,7 +29,7 @@ button{cursor:pointer}p{margin:0;color:#aaa}
     const saved = fromFile || localStorage.getItem(KEY)
     if (saved && !fromFile) await store(saved) // migra o endereco antigo para o arquivo
     if (saved && !location.search.includes('editar')) {
-      location.replace(saved)
+      location.replace('offline.html') // testa o servidor antes de abrir (sem a página de erro do navegador)
     } else {
       input.value = saved || ''
       form.hidden = false
@@ -40,7 +40,7 @@ button{cursor:pointer}p{margin:0;color:#aaa}
     event.preventDefault()
     const url = input.value.trim()
     await store(url)
-    location.replace(url)
+    location.replace(invoke ? 'offline.html' : url)
   })
 </script>
 </body></html>
