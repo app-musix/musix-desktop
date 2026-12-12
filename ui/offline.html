@@ -1,0 +1,252 @@
+<!doctype html>
+<!--
+  Tela "sem servidor" do MUSIX. Arquivo IGUAL nas três cascas (musix-desktop/ui, musix-android/app/src/main/assets,
+  musix-ios/Sources/Resources): mudou aqui, copie para as outras. Funciona sem rede (nada externo).
+  Ponte com a casca:
+  - Desktop (Tauri): a própria página testa o servidor (comando probe_server) e abre quando ele responde.
+  - Android/iOS: a casca testa e esconde a tela; os botões chamam musix://retry e musix://settings.
+  - A casca pode trocar os textos com window.musixOffline.setTitle('...') e setStatus('...').
+  Mini-jogo "Eco": toque quando a onda que sai do microfone passar pelo anel.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>MUSIX</title>
+<style>
+  :root{--pink:#FF2BD6;--bg:#111;--text:#ececec;--muted:#8a8a8a}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;
+    font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}
+  body{background-image:linear-gradient(rgba(255,255,255,.027) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,255,255,.027) 1px,transparent 1px);background-size:16px 16px}
+  body.wait{visibility:hidden}
+  main{position:fixed;inset:0;display:grid;grid-template-rows:1fr auto;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #stage{position:relative;min-height:0;touch-action:manipulation;cursor:pointer}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+  #logo{position:absolute;left:50%;top:50%;width:84px;height:84px;transform:translate(-50%,-50%);pointer-events:none;
+    filter:drop-shadow(0 0 0 transparent);transition:filter .25s,transform .12s}
+  #logo.hit{filter:drop-shadow(0 0 14px var(--pink));transform:translate(-50%,-50%) scale(1.08)}
+  #score{position:absolute;top:18px;left:0;right:0;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
+  #score b{font-size:28px;font-weight:700;display:block;line-height:1}
+  #score span{color:var(--muted);font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+  #feedback{position:absolute;left:0;right:0;top:calc(50% + 92px);text-align:center;font-weight:600;color:var(--pink);
+    opacity:0;transition:opacity .3s;pointer-events:none}
+  #feedback.show{opacity:1;transition:none}
+  #feedback.miss{color:var(--muted)}
+  #panel{padding:8px 20px 28px;text-align:center;display:grid;gap:6px;justify-items:center}
+  h1{margin:0;font-size:18px;font-weight:600}
+  #status{margin:0;color:var(--muted)}
+  #status i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--pink);margin-right:8px;
+    vertical-align:middle;animation:pulse 1.4s ease-in-out infinite}
+  #hint{margin:2px 0 10px;color:var(--muted);font-size:13px}
+  .buttons{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  button{font:inherit;font-weight:600;padding:11px 20px;border-radius:999px;border:1px solid #333;background:#1c1c1c;
+    color:var(--text);cursor:pointer;min-width:150px}
+  button.primary{background:var(--pink);border-color:var(--pink);color:#111}
+  button:active{transform:scale(.97)}
+  button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+  @keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}
+  @media (prefers-reduced-motion:reduce){#status i{animation:none}}
+  @media (max-height:520px){#panel{padding-bottom:14px}#hint{display:none}}
+</style>
+</head>
+<body>
+<main>
+  <div id="stage" aria-label="Mini-jogo Eco: toque quando a onda passar pelo anel">
+    <canvas id="game"></canvas>
+    <svg id="logo" viewBox="0 0 512 512" aria-hidden="true">
+      <defs>
+        <mask id="grille" maskUnits="userSpaceOnUse" x="0" y="0" width="562" height="760">
+          <rect width="562" height="760" fill="#fff"/>
+          <g fill="#000">
+            <rect x="130" y="135" width="83" height="17"/><rect x="337" y="135" width="83" height="17"/>
+            <rect x="130" y="195" width="83" height="17"/><rect x="337" y="195" width="83" height="17"/>
+            <rect x="130" y="257" width="83" height="16"/><rect x="337" y="257" width="83" height="16"/>
+            <rect x="130" y="316" width="83" height="16"/><rect x="337" y="316" width="83" height="16"/>
+            <rect x="130" y="375" width="83" height="16"/><rect x="337" y="375" width="83" height="16"/>
+          </g>
+        </mask>
+        <polygon id="bolt" fill="#FF2BD6" stroke="#FF2BD6" points="62,0 0,104 40,104 28,190 112,70 70,70 96,0" stroke-width="8" stroke-linejoin="round"/>
+      </defs>
+      <g transform="translate(127 128) scale(.47)" fill="#fff">
+        <path mask="url(#grille)" d="M135 140a140 140 0 0 1 280 0V377a140 140 0 0 1-280 0Z"/>
+        <path d="M27 283h63v94a185 185 0 0 0 370 0v-94h63v94a248 248 0 0 1-496 0Z"/>
+        <rect x="245" y="620" width="60" height="75"/>
+        <rect x="135" y="693" width="280" height="62"/>
+      </g>
+      <use href="#bolt" transform="translate(256 62) rotate(180) scale(.42) translate(-56 -95)"/>
+      <use href="#bolt" transform="translate(332 102) rotate(210) scale(.4) translate(-56 -95)"/>
+      <use href="#bolt" transform="translate(512 0) scale(-1 1) translate(332 102) rotate(210) scale(.4) translate(-56 -95)"/>
+    </svg>
+    <div id="score" hidden><b id="combo">0</b><span id="best">recorde 0</span></div>
+    <div id="feedback"></div>
+  </div>
+  <section id="panel">
+    <h1 id="title">O servidor do MUSIX não respondeu</h1>
+    <p id="status"><i></i><span id="statusText">Tentando de novo sozinho…</span></p>
+    <p id="hint">Enquanto isso: toque quando a onda passar pelo anel.</p>
+    <div class="buttons">
+      <button class="primary" id="retry">Tentar de novo</button>
+      <button id="settings">Ajustes</button>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id)
+  const statusText = $('statusText')
+  const setStatus = text => { statusText.textContent = text }
+
+  // ---------- Ponte com a casca ----------
+  const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
+  let host, titleTimer = 0
+  if (invoke) {
+    // Desktop: a página testa o servidor sozinha, com intervalos crescentes (1, 2, 4, 8, depois 15 s).
+    const delays = [1, 2, 4, 8]
+    let attempt = 0, timer = 0, server = null
+    const check = async () => {
+      clearTimeout(timer)
+      server = server || await invoke('get_server').catch(() => null)
+      if (!server) return location.replace('index.html?editar')
+      setStatus('Procurando o servidor…')
+      const ok = await invoke('probe_server', { url: server }).catch(() => false)
+      if (ok) return location.replace(server)
+      document.body.classList.remove('wait')
+      const wait = delays[attempt++] || 15
+      setStatus('Tentando de novo sozinho…')
+      timer = setTimeout(check, wait * 1000)
+    }
+    $('settings').textContent = 'Trocar endereço'
+    document.body.classList.add('wait')
+    setTimeout(() => document.body.classList.remove('wait'), 800)
+    host = { retry: () => { attempt = 0; check() }, settings: () => location.replace('index.html?editar') }
+    check()
+  } else {
+    // Android e iOS: a casca testa e esconde esta tela quando o servidor volta.
+    // A tela já aparece no primeiro teste: só diz "não respondeu" se ainda estiver aqui depois de alguns segundos.
+    const title = $('title'), failed = title.textContent
+    title.textContent = 'Procurando o servidor do MUSIX…'
+    titleTimer = setTimeout(() => { title.textContent = failed }, 4000)
+    host = { retry: () => { location.href = 'musix://retry' }, settings: () => { location.href = 'musix://settings' } }
+  }
+  $('retry').addEventListener('click', () => { setStatus('Procurando o servidor…'); host.retry() })
+  $('settings').addEventListener('click', () => host.settings())
+  // setTitle/setStatus: a casca pode trocar os textos (ex.: iOS sem endereço configurado).
+  window.musixOffline = { setStatus, setTitle: text => { clearTimeout(titleTimer); $('title').textContent = text } }
+
+  // ---------- Mini-jogo "Eco" ----------
+  const canvas = $('game'), ctx = canvas.getContext('2d')
+  const logo = $('logo'), feedback = $('feedback')
+  let W = 0, H = 0, dpr = 1, target = 0, tolerance = 0
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2)
+    W = canvas.clientWidth; H = canvas.clientHeight
+    canvas.width = W * dpr; canvas.height = H * dpr
+    target = Math.max(70, Math.min(W, H) * 0.36)
+    tolerance = Math.max(12, target * 0.11)
+  }
+  window.addEventListener('resize', resize)
+  resize()
+
+  const BEST_KEY = 'musix.eco.best'
+  let best = 0
+  try { best = +localStorage.getItem(BEST_KEY) || 0 } catch (e) {}
+  if (best > 0) setTimeout(() => showScore())
+  let combo = 0, waves = [], sparks = [], nextWave = 0.6, flash = 0, last = 0
+  const speed = () => Math.min(70 + combo * 6, 190) * (target / 140)
+  const gap = () => Math.max(0.55, 1.5 - combo * 0.04)
+
+  const showScore = () => {
+    $('score').hidden = false
+    $('combo').textContent = combo
+    $('best').textContent = 'recorde ' + best
+  }
+  let fbTimer = 0
+  const say = (text, miss) => {
+    feedback.textContent = text
+    feedback.className = 'show' + (miss ? ' miss' : '')
+    clearTimeout(fbTimer)
+    fbTimer = setTimeout(() => { feedback.className = miss ? 'miss' : '' }, 380)
+  }
+  const praise = ['no tempo!', 'isso!', 'na batida!', 'perfeito!', 'groove!']
+  const missed = () => { if (combo > 0) say('perdeu o tempo', true); combo = 0; showScore() }
+
+  const tap = () => {
+    let bestWave = null, bestDist = Infinity
+    for (const w of waves) {
+      if (w.done) continue
+      const d = Math.abs(w.r - target)
+      if (d < bestDist) { bestDist = d; bestWave = w }
+    }
+    if (bestWave && bestDist <= tolerance) {
+      bestWave.done = true
+      combo++
+      if (combo > best) { best = combo; try { localStorage.setItem(BEST_KEY, best) } catch (e) {} }
+      flash = 1
+      for (let i = 0; i < 14; i++) {
+        const a = Math.random() * Math.PI * 2
+        sparks.push({ x: Math.cos(a) * target, y: Math.sin(a) * target, vx: Math.cos(a) * 60, vy: Math.sin(a) * 60, life: 1 })
+      }
+      logo.classList.add('hit')
+      setTimeout(() => logo.classList.remove('hit'), 160)
+      say(bestDist < tolerance * 0.35 ? 'perfeito!' : praise[combo % praise.length])
+      showScore()
+    } else {
+      missed()
+    }
+  }
+  $('stage').addEventListener('pointerdown', e => { e.preventDefault(); tap() })
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); tap() }
+  })
+
+  const frame = now => {
+    const dt = Math.min((now - last) / 1000 || 0, 0.05)
+    last = now
+    nextWave -= dt
+    if (nextWave <= 0) { waves.push({ r: 46, done: false }); nextWave = gap() }
+    const v = speed()
+    for (const w of waves) {
+      w.r += v * dt
+      if (!w.done && w.r > target + tolerance) { w.done = true; w.lost = true; missed() }
+    }
+    waves = waves.filter(w => w.r < Math.max(W, H))
+    sparks = sparks.filter(s => (s.life -= dt * 1.6) > 0)
+    flash = Math.max(0, flash - dt * 3)
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, W, H)
+    ctx.translate(W / 2, H / 2)
+    // Anel-alvo
+    ctx.lineWidth = tolerance * 2
+    ctx.strokeStyle = `rgba(255,43,214,${0.07 + flash * 0.25})`
+    ctx.beginPath(); ctx.arc(0, 0, target, 0, Math.PI * 2); ctx.stroke()
+    ctx.lineWidth = 1.5
+    ctx.setLineDash([4, 6])
+    ctx.strokeStyle = `rgba(255,43,214,${0.45 + flash * 0.5})`
+    ctx.beginPath(); ctx.arc(0, 0, target, 0, Math.PI * 2); ctx.stroke()
+    ctx.setLineDash([])
+    // Ondas
+    for (const w of waves) {
+      const fade = w.r > target ? Math.max(0, 1 - (w.r - target) / (target * 0.8)) : 1
+      ctx.lineWidth = 2.5
+      ctx.strokeStyle = w.done && !w.lost ? `rgba(255,43,214,${0.25 * fade})` : `rgba(236,236,236,${0.75 * fade})`
+      ctx.beginPath(); ctx.arc(0, 0, w.r, 0, Math.PI * 2); ctx.stroke()
+    }
+    // Faíscas do acerto
+    ctx.fillStyle = '#FF2BD6'
+    for (const s of sparks) {
+      s.x += s.vx * dt; s.y += s.vy * dt
+      ctx.globalAlpha = s.life
+      ctx.beginPath(); ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2); ctx.fill()
+    }
+    ctx.globalAlpha = 1
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+})()
+</script>
+</body>
+</html>

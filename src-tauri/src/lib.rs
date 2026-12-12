@@ -1,8 +1,11 @@
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::time::Duration;
 use tauri::{
+    webview::PageLoadEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
@@ -14,6 +17,13 @@ const SETUP_URL: &str = if cfg!(windows) {
     "http://tauri.localhost/index.html?editar"
 } else {
     "tauri://localhost/index.html?editar"
+};
+// Tela "sem servidor" no estilo MUSIX, com o mini-jogo (ui/offline.html, igual no Android e no iOS).
+// Ela testa o servidor sozinha e so abre a pagina dele quando ele responde.
+const OFFLINE_URL: &str = if cfg!(windows) {
+    "http://tauri.localhost/offline.html"
+} else {
+    "tauri://localhost/offline.html"
 };
 
 // O endereco do servidor fica num arquivo proprio, fora das pastas que o desinstalador apaga
@@ -41,6 +51,26 @@ fn saved_server() -> Option<String> {
 #[tauri::command]
 fn get_server() -> Option<String> {
     saved_server()
+}
+
+// O servidor responde? Abre uma conexao TCP com o host e a porta, com prazo curto.
+// Feito no Rust (e nao com fetch na pagina) para nao esbarrar em CORS nem em "mixed content" no Linux.
+fn reachable(url: &Url) -> bool {
+    let Some(host) = url.host_str() else { return false };
+    let Some(port) = url.port_or_known_default() else { return false };
+    let Ok(addrs) = (host, port).to_socket_addrs() else { return false };
+    addrs.into_iter().any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(2500)).is_ok())
+}
+
+#[tauri::command]
+async fn probe_server(url: String) -> bool {
+    let Ok(url) = Url::parse(url.trim()) else { return false };
+    tauri::async_runtime::spawn_blocking(move || reachable(&url)).await.unwrap_or(false)
+}
+
+// Pagina do servidor (nao a local do app)?
+fn is_server_page(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.host_str() != Some("tauri.localhost")
 }
 
 #[tauri::command]
@@ -144,7 +174,7 @@ async fn check_update(app: tauri::AppHandle, manual: bool) {
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_server, save_server])
+        .invoke_handler(tauri::generate_handler![get_server, save_server, probe_server])
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -153,12 +183,28 @@ pub fn run() {
         .setup(|app| {
             // Janela sem barra nativa: a abinha (titlebar.js) entra em toda página, inclusive a do servidor.
             let mut cfg = app.config().app.windows.first().cloned().expect("janela main no tauri.conf.json");
-            // Com o endereco ja salvo em arquivo, abre direto no servidor (sem passar pela pagina local).
-            if let Some(url) = saved_server().and_then(|u| u.parse().ok()) {
-                cfg.url = WebviewUrl::External(url);
+            // Com o endereco ja salvo, abre a tela offline.html: ela testa o servidor e so entao abre a pagina dele.
+            // Assim o usuario nunca ve a pagina de erro padrao do navegador.
+            if saved_server().is_some() {
+                cfg.url = WebviewUrl::App("offline.html".into());
             }
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?
                 .initialization_script(include_str!("../titlebar.js"))
+                // Se a pagina do servidor for recarregada com ele fora do ar, volta para a tela offline.html.
+                .on_page_load(|window, payload| {
+                    if !matches!(payload.event(), PageLoadEvent::Started) || !is_server_page(payload.url()) {
+                        return;
+                    }
+                    let url = payload.url().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let up = tauri::async_runtime::spawn_blocking(move || reachable(&url)).await.unwrap_or(true);
+                        if !up {
+                            if let Ok(offline) = OFFLINE_URL.parse() {
+                                let _ = window.navigate(offline);
+                            }
+                        }
+                    });
+                })
                 .build()?;
             let open = MenuItem::with_id(app, "open", "Abrir MUSIX", true, None::<&str>)?;
             let server = MenuItem::with_id(app, "server", "Trocar endereço", true, None::<&str>)?;

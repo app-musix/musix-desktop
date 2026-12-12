@@ -5,6 +5,7 @@ Casca Tauri 2 que abre o servidor MUSIX. O endereço é digitado na primeira abe
 ## Mapa rápido
 - Preciso de... → Comece por
 - Tela do endereço do servidor → `ui/index.html`
+- Tela "sem servidor" com o mini-jogo (igual no Android e iOS) → `ui/offline.html`
 - Bandeja, fechar esconde, instância única → `src-tauri/src/lib.rs`
 - Build do instalador → `.github/workflows/build.yml`
 
