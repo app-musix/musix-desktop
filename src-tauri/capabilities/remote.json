@@ -18,6 +18,10 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "core:window:allow-is-maximized"
+    "core:window:allow-is-maximized",
+    "allow-desktop-get-info",
+    "allow-desktop-get-update-state",
+    "allow-desktop-check-update",
+    "allow-desktop-install-update"
   ]
 }
