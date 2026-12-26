@@ -13,6 +13,13 @@
     "core:window:allow-is-maximized",
     "updater:default",
     "dialog:default",
-    "opener:default"
+    "opener:default",
+    "allow-get-server",
+    "allow-save-server",
+    "allow-probe-server",
+    "allow-desktop-get-info",
+    "allow-desktop-get-update-state",
+    "allow-desktop-check-update",
+    "allow-desktop-install-update"
   ]
 }

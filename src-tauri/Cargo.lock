@@ -2163,8 +2163,9 @@ dependencies = [
 
 [[package]]
 name = "musix-desktop"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

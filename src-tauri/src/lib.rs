@@ -1,16 +1,19 @@
+use serde::Serialize;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
-    webview::PageLoadEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::PageLoadEvent,
+    Manager, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES_URL: &str = "https://github.com/app-musix/musix-desktop/releases/latest";
 // Pagina local onde o endereco do servidor e digitado (ui/index.html).
 const SETUP_URL: &str = if cfg!(windows) {
@@ -25,6 +28,177 @@ const OFFLINE_URL: &str = if cfg!(windows) {
 } else {
     "tauri://localhost/offline.html"
 };
+
+fn desktop_user_agent() -> String {
+    let base = if cfg!(target_os = "windows") {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    } else if cfg!(target_os = "macos") {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    } else {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    };
+    format!("{base} MusixDesktop/{APP_VERSION}")
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopInfo {
+    version: String,
+    os: String,
+    local_url: String,
+    vpn_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct DesktopUpdateState {
+    state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    current: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+impl DesktopUpdateState {
+    fn idle() -> Self {
+        Self {
+            state: "idle".into(),
+            version: None,
+            current: APP_VERSION.into(),
+            progress: None,
+            message: None,
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.state == "checking" || self.state == "downloading"
+    }
+}
+
+#[derive(Clone)]
+struct SharedUpdateState(Arc<Mutex<DesktopUpdateState>>);
+
+impl SharedUpdateState {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(DesktopUpdateState::idle())))
+    }
+
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, DesktopUpdateState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn snapshot(&self) -> DesktopUpdateState {
+        self.lock_state().clone()
+    }
+
+    fn try_begin_check(&self) -> (bool, DesktopUpdateState) {
+        let mut guard = self.lock_state();
+        if guard.is_busy() {
+            return (false, guard.clone());
+        }
+        *guard = DesktopUpdateState {
+            state: "checking".into(),
+            version: None,
+            current: APP_VERSION.into(),
+            progress: None,
+            message: None,
+        };
+        (true, guard.clone())
+    }
+
+    fn try_begin_download(&self) -> (bool, DesktopUpdateState) {
+        let mut guard = self.lock_state();
+        if guard.is_busy() {
+            return (false, guard.clone());
+        }
+        let version = guard.version.clone();
+        *guard = DesktopUpdateState {
+            state: "downloading".into(),
+            version,
+            current: APP_VERSION.into(),
+            progress: Some(0),
+            message: None,
+        };
+        (true, guard.clone())
+    }
+
+    fn set_latest(&self) {
+        let mut guard = self.lock_state();
+        *guard = DesktopUpdateState {
+            state: "latest".into(),
+            version: None,
+            current: APP_VERSION.into(),
+            progress: None,
+            message: None,
+        };
+    }
+
+    fn set_available(&self, version: String) {
+        let mut guard = self.lock_state();
+        *guard = DesktopUpdateState {
+            state: "available".into(),
+            version: Some(version),
+            current: APP_VERSION.into(),
+            progress: None,
+            message: None,
+        };
+    }
+
+    fn set_manual_download_notice(&self, message: String) {
+        let mut guard = self.lock_state();
+        if guard.version.is_some() {
+            guard.state = "available".into();
+        }
+        guard.progress = None;
+        guard.message = Some(message);
+    }
+
+    fn set_download_version(&self, version: String) {
+        let mut guard = self.lock_state();
+        guard.state = "downloading".into();
+        guard.version = Some(version);
+        if guard.progress.is_none() {
+            guard.progress = Some(0);
+        }
+        guard.message = None;
+    }
+
+    fn set_progress(&self, progress: u8) {
+        let mut guard = self.lock_state();
+        if guard.state == "downloading" {
+            guard.progress = Some(progress.min(100));
+        }
+    }
+
+    fn set_ready(&self, version: String) {
+        let mut guard = self.lock_state();
+        *guard = DesktopUpdateState {
+            state: "ready".into(),
+            version: Some(version),
+            current: APP_VERSION.into(),
+            progress: Some(100),
+            message: None,
+        };
+    }
+
+    fn set_error(&self, message: String, version: Option<String>) {
+        let mut guard = self.lock_state();
+        *guard = DesktopUpdateState {
+            state: "error".into(),
+            version,
+            current: APP_VERSION.into(),
+            progress: None,
+            message: Some(message),
+        };
+    }
+}
+
+fn compute_progress_pct(downloaded: u64, content_length: Option<u64>) -> Option<u8> {
+    let total = content_length.filter(|&t| t > 0)?;
+    Some(((downloaded.saturating_mul(100)) / total).min(100) as u8)
+}
 
 // O endereco do servidor fica num arquivo proprio, fora das pastas que o desinstalador apaga
 // (%APPDATA%\\app.musix.desktop e %LOCALAPPDATA%\\app.musix.desktop, onde mora o localStorage do WebView).
@@ -80,6 +254,56 @@ fn save_server(url: String) -> Result<(), String> {
     std::fs::write(path, url.trim()).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn desktop_get_info() -> DesktopInfo {
+    DesktopInfo {
+        version: APP_VERSION.into(),
+        os: std::env::consts::OS.into(),
+        local_url: String::new(),
+        vpn_url: String::new(),
+    }
+}
+
+#[tauri::command]
+fn desktop_get_update_state(state: State<'_, SharedUpdateState>) -> DesktopUpdateState {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn desktop_check_update(
+    app: tauri::AppHandle,
+    state: State<'_, SharedUpdateState>,
+) -> DesktopUpdateState {
+    let shared = state.inner().clone();
+    let (started, current) = shared.try_begin_check();
+    if started {
+        tauri::async_runtime::spawn(async move {
+            run_silent_check_body(app, shared).await;
+        });
+    }
+    current
+}
+
+#[tauri::command]
+fn desktop_install_update(
+    app: tauri::AppHandle,
+    state: State<'_, SharedUpdateState>,
+) -> DesktopUpdateState {
+    let shared = state.inner().clone();
+    if !can_self_update() {
+        let _ = app.opener().open_url(RELEASES_URL, None::<&str>);
+        shared.set_manual_download_notice("Baixe o pacote novo na página de releases.".into());
+        return shared.snapshot();
+    }
+    let (started, current) = shared.try_begin_download();
+    if started {
+        tauri::async_runtime::spawn(async move {
+            run_install_update(app, shared).await;
+        });
+    }
+    current
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -116,43 +340,129 @@ fn can_self_update() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
-// Guarda a ultima versao que o app tentou instalar sozinho. Se a mesma versao aparecer de novo
-// numa checagem automatica, nao pergunta outra vez (evita o instalador reabrir em loop caso a
-// instalacao nao troque o app). A checagem manual da bandeja ignora isto.
+// Guarda a ultima versao que o app tentou instalar sozinho.
 fn attempt_file(app: &tauri::AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("update-attempt.txt"))
 }
 
-// manual = true: veio do clique na bandeja, entao responde tambem "ja esta atualizado" e erros.
-async fn check_update(app: tauri::AppHandle, manual: bool) {
-    let result = match app.updater() {
-        Ok(u) => u.check().await,
-        Err(e) => Err(e),
-    };
-    match result {
+async fn query_updater(app: &tauri::AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    updater.check().await.map_err(|e| e.to_string())
+}
+
+async fn run_silent_check_body(app: tauri::AppHandle, state: SharedUpdateState) {
+    match query_updater(&app).await {
+        Ok(Some(update)) => state.set_available(update.version),
+        Ok(None) => state.set_latest(),
+        Err(msg) => state.set_error(msg, None),
+    }
+}
+
+async fn run_silent_check(app: tauri::AppHandle, state: SharedUpdateState) {
+    let (started, _) = state.try_begin_check();
+    if started {
+        run_silent_check_body(app, state).await;
+    }
+}
+
+async fn run_install_update(app: tauri::AppHandle, state: SharedUpdateState) {
+    match query_updater(&app).await {
         Ok(Some(update)) => {
-            let attempt = attempt_file(&app);
-            if !manual {
-                if let Some(f) = &attempt {
-                    if std::fs::read_to_string(f).map(|v| v.trim() == update.version).unwrap_or(false) {
-                        return;
-                    }
+            let version = update.version.clone();
+            state.set_download_version(version.clone());
+            if let Some(f) = attempt_file(&app) {
+                let _ = std::fs::write(f, &version);
+            }
+            let mut downloaded: u64 = 0;
+            let state_chunk = state.clone();
+            let state_finish = state.clone();
+            let result = update
+                .download_and_install(
+                    move |chunk_length, content_length| {
+                        downloaded = downloaded.saturating_add(chunk_length as u64);
+                        if let Some(pct) = compute_progress_pct(downloaded, content_length) {
+                            state_chunk.set_progress(pct);
+                        }
+                    },
+                    move || {
+                        state_finish.set_progress(100);
+                    },
+                )
+                .await;
+            match result {
+                Ok(()) => {
+                    state.set_ready(version);
+                    app.restart();
+                }
+                Err(e) => {
+                    state.set_error(e.to_string(), Some(version));
                 }
             }
+        }
+        Ok(None) => state.set_latest(),
+        Err(msg) => state.set_error(msg, None),
+    }
+}
+
+// Checagem manual vinda do clique na bandeja: atualiza o estado compartilhado
+// e mantem os dialogos nativos de confirmacao e resultado.
+async fn check_update_tray(app: tauri::AppHandle, state: SharedUpdateState) {
+    let (started, current) = state.try_begin_check();
+    if !started {
+        let msg = if current.state == "downloading" {
+            "Uma atualização já está sendo baixada."
+        } else {
+            "Verificação de atualização já está em andamento."
+        };
+        info(&app, msg.into()).await;
+        return;
+    }
+    match query_updater(&app).await {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
+            state.set_available(version.clone());
             let msg = format!(
                 "Nova versão do MUSIX disponível: {} (você tem {}).",
                 update.version, update.current_version
             );
             if can_self_update() {
                 if ask(&app, format!("{msg}\n\nAtualizar agora? O app reinicia sozinho."), "Atualizar", "Depois").await {
-                    if let Some(f) = &attempt {
-                        let _ = std::fs::write(f, &update.version);
+                    let (dl_started, _) = state.try_begin_download();
+                    if !dl_started {
+                        return;
                     }
-                    match update.download_and_install(|_, _| {}, || {}).await {
-                        Ok(()) => app.restart(),
-                        Err(e) => info(&app, format!("Não consegui atualizar: {e}")).await,
+                    state.set_download_version(version.clone());
+                    if let Some(f) = attempt_file(&app) {
+                        let _ = std::fs::write(f, &version);
+                    }
+                    let mut downloaded: u64 = 0;
+                    let state_chunk = state.clone();
+                    let state_finish = state.clone();
+                    match update
+                        .download_and_install(
+                            move |chunk_length, content_length| {
+                                downloaded = downloaded.saturating_add(chunk_length as u64);
+                                if let Some(pct) = compute_progress_pct(downloaded, content_length) {
+                                    state_chunk.set_progress(pct);
+                                }
+                            },
+                            move || {
+                                state_finish.set_progress(100);
+                            },
+                        )
+                        .await
+                    {
+                        Ok(()) => {
+                            state.set_ready(version);
+                            app.restart();
+                        }
+                        Err(e) => {
+                            let err = e.to_string();
+                            state.set_error(err.clone(), Some(version));
+                            info(&app, format!("Não consegui atualizar: {err}")).await;
+                        }
                     }
                 }
             } else if ask(&app, format!("{msg}\n\nBaixar a versão nova?"), "Abrir download", "Depois").await {
@@ -160,21 +470,28 @@ async fn check_update(app: tauri::AppHandle, manual: bool) {
             }
         }
         Ok(None) => {
-            if manual {
-                info(&app, "O MUSIX já está na versão mais recente.".into()).await;
-            }
+            state.set_latest();
+            info(&app, "O MUSIX já está na versão mais recente.".into()).await;
         }
         Err(e) => {
-            if manual {
-                info(&app, format!("Não consegui verificar atualização: {e}")).await;
-            }
+            state.set_error(e.clone(), None);
+            info(&app, format!("Não consegui verificar atualização: {e}")).await;
         }
     }
 }
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_server, save_server, probe_server])
+        .manage(SharedUpdateState::new())
+        .invoke_handler(tauri::generate_handler![
+            get_server,
+            save_server,
+            probe_server,
+            desktop_get_info,
+            desktop_get_update_state,
+            desktop_check_update,
+            desktop_install_update
+        ])
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -189,6 +506,7 @@ pub fn run() {
                 cfg.url = WebviewUrl::App("offline.html".into());
             }
             WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .user_agent(&desktop_user_agent())
                 .initialization_script(include_str!("../titlebar.js"))
                 // Se a pagina do servidor for recarregada com ele fora do ar, volta para a tela offline.html.
                 .on_page_load(|window, payload| {
@@ -226,7 +544,8 @@ pub fn run() {
                     }
                     "update" => {
                         let handle = app.clone();
-                        tauri::async_runtime::spawn(check_update(handle, true));
+                        let state = app.state::<SharedUpdateState>().inner().clone();
+                        tauri::async_runtime::spawn(check_update_tray(handle, state));
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -242,8 +561,9 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
-            // Checa ao abrir (silencioso se estiver em dia ou sem rede).
-            tauri::async_runtime::spawn(check_update(app.handle().clone(), false));
+            // Checagem silenciosa ao abrir: preenche DesktopUpdateState sem abrir dialogo nativo.
+            let startup_state = app.state::<SharedUpdateState>().inner().clone();
+            tauri::async_runtime::spawn(run_silent_check(app.handle().clone(), startup_state));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -255,4 +575,80 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o MUSIX");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_agent_contains_desktop_version() {
+        let ua = desktop_user_agent();
+        assert!(ua.contains(&format!("MusixDesktop/{APP_VERSION}")));
+    }
+
+    #[test]
+    fn update_state_idle_serializes_expected_shape() {
+        let val = serde_json::to_value(DesktopUpdateState::idle()).expect("serialize idle");
+        assert_eq!(val["state"], "idle");
+        assert_eq!(val["current"], APP_VERSION);
+        assert!(val.get("version").is_none());
+        assert!(val.get("progress").is_none());
+        assert!(val.get("message").is_none());
+    }
+
+    #[test]
+    fn update_state_transitions_and_guards() {
+        let shared = SharedUpdateState::new();
+        let (started, checking) = shared.try_begin_check();
+        assert!(started);
+        assert_eq!(checking.state, "checking");
+
+        let (dup, still_checking) = shared.try_begin_check();
+        assert!(!dup);
+        assert_eq!(still_checking.state, "checking");
+
+        let (dl_while_checking, _) = shared.try_begin_download();
+        assert!(!dl_while_checking);
+
+        shared.set_available("0.7.0".into());
+        let avail = shared.snapshot();
+        assert_eq!(avail.state, "available");
+        assert_eq!(avail.version.as_deref(), Some("0.7.0"));
+
+        let (dl_started, dl) = shared.try_begin_download();
+        assert!(dl_started);
+        assert_eq!(dl.state, "downloading");
+        assert_eq!(dl.progress, Some(0));
+        assert_eq!(dl.version.as_deref(), Some("0.7.0"));
+
+        shared.set_progress(140);
+        assert_eq!(shared.snapshot().progress, Some(100));
+
+        shared.set_ready("0.7.0".into());
+        let ready = shared.snapshot();
+        assert_eq!(ready.state, "ready");
+        assert_eq!(ready.progress, Some(100));
+
+        shared.set_error("offline".into(), None);
+        let err = shared.snapshot();
+        assert_eq!(err.state, "error");
+        assert_eq!(err.message.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn progress_pct_handles_edge_cases() {
+        assert_eq!(compute_progress_pct(50, None), None);
+        assert_eq!(compute_progress_pct(50, Some(0)), None);
+        assert_eq!(compute_progress_pct(0, Some(100)), Some(0));
+        assert_eq!(compute_progress_pct(50, Some(200)), Some(25));
+        assert_eq!(compute_progress_pct(250, Some(200)), Some(100));
+    }
+
+    #[test]
+    fn is_server_page_filters_local_urls() {
+        assert!(!is_server_page(&Url::parse("http://tauri.localhost/offline.html").unwrap()));
+        assert!(!is_server_page(&Url::parse("tauri://localhost/index.html").unwrap()));
+        assert!(is_server_page(&Url::parse("https://example.invalid/").unwrap()));
+    }
 }

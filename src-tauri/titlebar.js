@@ -1,9 +1,146 @@
-// Abinha com minimizar, maximizar e fechar (a janela não tem barra nativa).
+// Abinha com minimizar, maximizar e fechar (a janela não tem barra nativa) e ponte MusixDesktop.
 // Roda em toda página da janela (tela do endereço e cliente MUSIX do servidor).
 (() => {
   if (window.__musixTitlebar) return
+  const internals = window.__TAURI_INTERNALS__
+  if (!internals || typeof internals.invoke !== 'function') return
   window.__musixTitlebar = true
-  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke('plugin:window|' + cmd, args)
+
+  const invokeWindow = (cmd, args) => internals.invoke('plugin:window|' + cmd, args)
+  const invokeApp = (cmd, args) => internals.invoke(cmd, args || {})
+
+  // ---------- Ponte window.MusixDesktop ----------
+  const POLL_MS = 600
+  const STALE_MS = 30000
+  const uaMatch = (navigator.userAgent || '').match(/MusixDesktop\/([^\s]+)/)
+  let _version = uaMatch ? uaMatch[1] : ''
+  let _os = ''
+  let _updateState = { state: 'idle', current: _version }
+  let _lastSig = JSON.stringify(_updateState)
+  let _lastFetchAt = 0
+  let _inFlight = false
+  let _pollTimer = 0
+  let _gen = 0
+
+  const isActive = s => !!s && (s.state === 'checking' || s.state === 'downloading')
+
+  const cloneState = s => ({ ...s })
+
+  const clearPoll = () => {
+    if (_pollTimer) {
+      clearTimeout(_pollTimer)
+      _pollTimer = 0
+    }
+  }
+
+  const applyUpdateState = next => {
+    if (!next || typeof next !== 'object') return cloneState(_updateState)
+    const normalized = {
+      ...next,
+      current: next.current || _version,
+    }
+    if (normalized.current && !_version) {
+      _version = normalized.current
+    }
+    const sig = JSON.stringify(normalized)
+    _updateState = normalized
+    if (sig !== _lastSig) {
+      _lastSig = sig
+      window.dispatchEvent(new CustomEvent('musix:update-state', { detail: cloneState(_updateState) }))
+    }
+    if (isActive(_updateState)) {
+      schedulePoll()
+    } else {
+      clearPoll()
+    }
+    return cloneState(_updateState)
+  }
+
+  const refreshUpdateState = () => {
+    if (_inFlight) return Promise.resolve(cloneState(_updateState))
+    _inFlight = true
+    const reqGen = _gen
+    return invokeApp('desktop_get_update_state')
+      .then(s => {
+        if (reqGen !== _gen) return cloneState(_updateState)
+        _lastFetchAt = Date.now()
+        return applyUpdateState(s)
+      })
+      .catch(() => cloneState(_updateState))
+      .finally(() => {
+        _inFlight = false
+      })
+  }
+
+  const schedulePoll = () => {
+    if (_pollTimer) return
+    _pollTimer = setTimeout(() => {
+      _pollTimer = 0
+      refreshUpdateState().then(s => {
+        if (isActive(s)) schedulePoll()
+      })
+    }, POLL_MS)
+  }
+
+  const loadInfo = () =>
+    invokeApp('desktop_get_info')
+      .then(info => {
+        if (info && typeof info === 'object') {
+          if (typeof info.version === 'string' && info.version) _version = info.version
+          if (typeof info.os === 'string') _os = info.os
+          if (!_updateState.current && _version) {
+            _updateState = { ..._updateState, current: _version }
+            _lastSig = JSON.stringify(_updateState)
+          }
+        }
+        return {
+          version: _version,
+          os: _os,
+          localUrl: '',
+          vpnUrl: '',
+        }
+      })
+      .catch(() => ({
+        version: _version,
+        os: _os,
+        localUrl: '',
+        vpnUrl: '',
+      }))
+
+  window.MusixDesktop = {
+    getVersion: () => _version,
+    getOs: () => _os,
+    getSettings: () => loadInfo(),
+    checkUpdate: () =>
+      invokeApp('desktop_check_update')
+        .then(s => {
+          _gen++
+          _lastFetchAt = Date.now()
+          return applyUpdateState(s)
+        })
+        .catch(() => refreshUpdateState()),
+    installUpdate: () =>
+      invokeApp('desktop_install_update')
+        .then(s => {
+          _gen++
+          _lastFetchAt = Date.now()
+          return applyUpdateState(s)
+        })
+        .catch(() => refreshUpdateState()),
+    getUpdateState: () => {
+      if (!_inFlight && Date.now() - _lastFetchAt > STALE_MS) {
+        refreshUpdateState()
+      }
+      return cloneState(_updateState)
+    },
+  }
+
+  loadInfo()
+  refreshUpdateState()
+
+  // ---------- Abinha de controles da janela ----------
+  if (window !== window.top) return
+
   const ICON = {
     min: '<path d="M1 6h10"/>',
     max: '<rect x="1.5" y="1.5" width="9" height="9" rx="1"/>',
@@ -26,7 +163,7 @@
     drag.id = 'musix-drag'
     drag.addEventListener('mousedown', e => {
       if (e.button !== 0) return
-      invoke(e.detail === 2 ? 'toggle_maximize' : 'start_dragging', { label: 'main' })
+      invokeWindow(e.detail === 2 ? 'toggle_maximize' : 'start_dragging', { label: 'main' })
     })
     const tab = document.createElement('div')
     tab.id = 'musix-tab'
@@ -35,7 +172,7 @@
       b.className = cls
       b.title = title
       b.innerHTML = svg(d)
-      b.addEventListener('click', () => invoke(cmd, { label: 'main' }))
+      b.addEventListener('click', () => invokeWindow(cmd, { label: 'main' }))
       tab.appendChild(b)
       return b
     }
@@ -43,7 +180,7 @@
     const maxBtn = btn('', ICON.max, 'Maximizar', 'toggle_maximize')
     btn('x', ICON.close, 'Fechar', 'close')
     const sync = () =>
-      invoke('is_maximized', { label: 'main' }).then(m => {
+      invokeWindow('is_maximized', { label: 'main' }).then(m => {
         maxBtn.innerHTML = svg(m ? ICON.restore : ICON.max)
         maxBtn.title = m ? 'Restaurar' : 'Maximizar'
       }).catch(() => {})
