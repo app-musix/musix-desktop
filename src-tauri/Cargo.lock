@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "musix-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2174,6 +2174,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "webkit2gtk",
 ]
 
 [[package]]

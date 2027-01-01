@@ -505,7 +505,12 @@ pub fn run() {
             if saved_server().is_some() {
                 cfg.url = WebviewUrl::App("offline.html".into());
             }
-            WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+            let builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+            #[cfg(target_os = "windows")]
+            let builder = builder.additional_browser_args(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
+            );
+            let window = builder
                 .user_agent(&desktop_user_agent())
                 .initialization_script(include_str!("../titlebar.js"))
                 // Se a pagina do servidor for recarregada com ele fora do ar, volta para a tela offline.html.
@@ -524,6 +529,15 @@ pub fn run() {
                     });
                 })
                 .build()?;
+            #[cfg(target_os = "linux")]
+            window.with_webview(|webview| {
+                use webkit2gtk::{SettingsExt, WebViewExt};
+                if let Some(settings) = webview.inner().settings() {
+                    settings.set_media_playback_requires_user_gesture(false);
+                }
+            })?;
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             let open = MenuItem::with_id(app, "open", "Abrir MUSIX", true, None::<&str>)?;
             let server = MenuItem::with_id(app, "server", "Trocar endereço", true, None::<&str>)?;
             let update = MenuItem::with_id(app, "update", "Verificar atualização", true, None::<&str>)?;
